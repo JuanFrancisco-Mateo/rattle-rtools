@@ -1,0 +1,13 @@
+/// Suma de los elementos de la lista (contrato en specs.total).
+/// Solo se puede llamar si la suma cabe en u64.
+#[total]
+pub fn sum(items: &[u64]) -> u64
+    requires fits { specs.total items.now < 2 ^ 64 }
+    ensures { result ≡ specs.total items.now }
+{
+    let mut total: u64 = 0;
+    for &x in items {
+        total += x;
+    }
+    total
+}

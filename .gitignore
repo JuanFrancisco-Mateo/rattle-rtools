@@ -1,0 +1,3 @@
+/bazel-*
+/.bazelrc.user
+/rtools-x86_64-linux
