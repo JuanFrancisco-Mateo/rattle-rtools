@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.rtools.crate.given use stats-sum-given, tool_stats-given
-from Rattle.rtools.specs use total
+from Rattle.rtools.crate.given use stats-sum-given, tool_stats-given, grep-line_has-given
+from Rattle.rtools.specs use total, starts
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -28,4 +28,12 @@ stats-sum = record {
 abbrev pub tool_stats {𝓁} : tool_stats-given {𝓁, _}
 tool_stats = record {
   loop-i = λ now. now.checking ≡ total now.nums;
+}
+
+-- El bucle de `line_has` (`while i < line.len()`): hasta la posición `i` no ha
+-- empezado `pattern` en ningún sitio.
+abbrev pub grep-line_has {𝓁} : grep-line_has-given {𝓁, _}
+grep-line_has = record {
+  loop-i = λ now. (j : ℕ) → j < now.i → starts now.pattern.now (drop j now.line.now) ≡ false;
+  loop-i-measure = λ now. length now.line - now.i;
 }

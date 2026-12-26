@@ -1,0 +1,17 @@
+//! Búsqueda literal de bytes para `grep`: ¿aparece `pattern` en `line`? Contrato en specs.contains.
+
+#[total]
+pub fn line_has(line: &[u8], pattern: &[u8]) -> bool
+    requires nonempty { 0 < length pattern.now }
+    ensures { result ≡ specs.contains pattern.now line.now }
+{
+    let mut i = 0;
+    while i < line.len() {
+        let (_, rest) = line.split_at(i);
+        if rest.starts_with(pattern) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

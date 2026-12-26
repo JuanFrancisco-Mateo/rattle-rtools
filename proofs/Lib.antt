@@ -2,11 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.rtools.specs use total
-from Rattle.rtools.crate.needs use tool_stats-sum-sum-requires-clause-fits-goal
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb
+from Rattle.rtools.specs use total, starts, contains
+from Rattle.rtools.crate.needs use
+    tool_stats-sum-sum-requires-clause-fits-goal, grep-line_has-returns-then-starts_with-goal,
+    grep-line_has-returns-goal
+from std.Bool use or-true
 
 from Prim.Native.Nat use suc, zero
-from native.Nat use zero-add
+from native.Nat use zero-add, zero-lt-suc
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -30,3 +34,35 @@ pub ruleset default_tactic = (auto, total-append)
 pub tool_stats-sum-sum-requires-clause-fits {𝓁} : tool_stats-sum-sum-requires-clause-fits-goal {𝓁}
 tool_stats-sum-sum-requires-clause-fits known =
     grind (known.loop-i.invariant, known.ranges-loop-i.checking, known.as_slice.ensures.value)
+
+-- Lemas para `contains` (búsqueda literal).
+
+-- Si `pat` empieza en `i`, entonces `contains` es cierto.
+pub contains-hit : (pat line : List ℕ) (i : ℕ)
+    → i < length line
+    → starts pat (drop i line) ≡ true
+    → contains pat line ≡ true
+contains-hit pat [] i lt _ = absurd (omega only lt)
+contains-hit pat (x ∷ rest) zero _ s = rw s refl
+contains-hit pat (x ∷ rest) (suc i) lt s =
+    rw (contains-hit pat rest i (omega only lt) s) (or-true (starts pat (x ∷ rest)))
+
+-- Si `starts` es falsa en todas las posiciones, `contains` es falsa.
+pub contains-miss : (pat line : List ℕ)
+    → ((i : ℕ) → i < length line → starts pat (drop i line) ≡ false)
+    → contains pat line ≡ false
+contains-miss pat [] _ = refl
+contains-miss pat (x ∷ rest) H =
+    rw (H zero (zero-lt-suc (length rest)))
+       (contains-miss pat rest (λ i lt. H (suc i) (omega only lt)))
+
+-- Respuestas a los goals que genera el pegamento de `line_has`.
+
+pub grep-line_has-returns-then-starts_with {𝓁} : grep-line_has-returns-then-starts_with-goal {𝓁}
+grep-line_has-returns-then-starts_with known =
+    grind (nat_eq_is_eqb, contains-hit, known.if-starts_with.is, known.starts_with.ensures.value,
+           known.split_at-rest.ensures.rest, known.len.ensures.value, known.loop-i-test.is)
+
+pub grep-line_has-returns {𝓁} : grep-line_has-returns-goal {𝓁}
+grep-line_has-returns known =
+    grind (contains-miss, known.loop-i.invariant, known.len.ensures.value, known.loop-i-test.is)

@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rtools — MCP server in Rattle with machine-checked kernels</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --line: #30363d;
+    --text: #c9d1d9;
+    --dim: #8b949e;
+    --accent: #58a6ff;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+  header { border-bottom: 1px solid var(--line); padding-bottom: 24px; margin-bottom: 8px; }
+  h1 { font-family: var(--mono); font-size: 34px; margin: 0 0 6px; letter-spacing: -0.5px; }
+  h1 .ver { font-size: 13px; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 2px 9px; vertical-align: middle; margin-left: 10px; }
+  .tag { color: var(--dim); margin: 0; font-size: 17px; }
+  h2 { font-size: 19px; margin: 44px 0 6px; }
+  p.lead { color: var(--dim); margin: 0 0 14px; }
+  pre {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 0 0 18px;
+  }
+  .cmd { color: var(--accent); }
+  .out { color: var(--text); }
+  table { border-collapse: collapse; width: 100%; margin: 0 0 18px; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+  code { font-family: var(--mono); font-size: 0.92em; background: #1f2630; padding: 1px 5px; border-radius: 4px; }
+  .tag-ok { color: var(--ok); font-weight: 600; }
+  .tag-warn { color: var(--warn); font-weight: 600; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+  .card ul { margin: 0; padding-left: 18px; font-size: 14px; }
+  .card li { margin-bottom: 6px; }
+  .note { font-size: 13px; color: var(--dim); margin: -8px 0 14px; }
+  .sim-label {
+    border: 1px dashed var(--warn);
+    color: var(--warn);
+    background: rgba(210, 153, 34, 0.08);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 13px;
+    margin: 0 0 14px;
+  }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--text);
+    background: #21262d;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  textarea {
+    width: 100%;
+    min-height: 84px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 13px;
+    resize: vertical;
+    margin-bottom: 10px;
+  }
+  #log { min-height: 120px; }
+  #log .req { color: var(--accent); }
+  #log .res { color: var(--text); }
+  #log .meta { color: var(--dim); }
+  footer { margin-top: 56px; border-top: 1px solid var(--line); padding-top: 16px; color: var(--dim); font-size: 13px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>rtools <span class="ver">v0.2.0</span></h1>
+  <p class="tag">An MCP server over stdio written in Rattle — two tools, <code>stats</code> and <code>grep</code>, each with a machine-checked kernel.</p>
+</header>
+
+<h2>A real session</h2>
+<p class="lead">Seven JSON lines sent to <code>./rtools</code> over stdin; six lines come back (a notification gets no answer). Copied verbatim from the v0.2.0 binary.</p>
+<pre><span class="cmd">$ printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"stats","arguments":{"text":"3 1 4 1 5"}}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"text":"uno\ndos\nuno dos","pattern":"uno"}}}' \
+  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"grep","arguments":{"text":"a\nb","pattern":""}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":6,"method":"ping"}' \
+  | ./rtools</span>
+<span class="out">{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"rtools","version":"0.2.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"stats","description":"Estadísticas (count, sum, min, max, mean) de los enteros de un texto.","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"Enteros separados por espacios o comas"}},"required":["text"]}},{"name":"grep","description":"Devuelve las líneas del texto que contienen un texto literal, numeradas desde 1.","inputSchema":{"type":"object","properties":{"text":{"type":"string"},"pattern":{"type":"string"}},"required":["text","pattern"]}}]}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"count\t5\nsum\t14\nmin\t1\nmax\t5\nmean\t2.8000"}],"isError":false}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"1: uno\n3: uno dos\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"pattern vacío"}],"isError":true}}
+{"jsonrpc":"2.0","id":6,"result":{}}</span></pre>
+
+<h2>The contracts</h2>
+<p class="lead">Two functions carry a full contract: a pre-condition, a post-condition and a totality claim. Everything else in the crate is memory-safe but unspecified.</p>
+
+<pre>src/stats.rt
+
+#[total]
+pub fn sum(items: &amp;[u64]) -&gt; u64
+    requires fits { specs.total items.now &lt; 2 ^ 64 }
+    ensures { result ≡ specs.total items.now }
+{
+    let mut total: u64 = 0;
+    for &amp;x in items {
+        total += x;
+    }
+    total
+}</pre>
+
+<pre>src/grep.rt
+
+//! Búsqueda literal de bytes para `grep`: ¿aparece `pattern` en `line`? Contrato en specs.contains.
+
+#[total]
+pub fn line_has(line: &amp;[u8], pattern: &amp;[u8]) -&gt; bool
+    requires nonempty { 0 &lt; length pattern.now }
+    ensures { result ≡ specs.contains pattern.now line.now }
+{
+    let mut i = 0;
+    while i &lt; line.len() {
+        let (_, rest) = line.split_at(i);
+        if rest.starts_with(pattern) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}</pre>
+
+<pre>specs/Lib.antt
+
+-- La suma de todos los números de una lista.
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (x ∷ rest) = x + total rest
+
+-- ¿`pat` está al principio de `line`?
+abbrev pub starts : (pat line : List ℕ) → Bool
+starts pat line = list_eq eqb pat (take (length pat) line)
+
+-- ¿`pat` aparece en alguna posición de `line`?
+abbrev pub contains : (pat line : List ℕ) → Bool
+contains pat [] = false
+contains pat (x ∷ rest) = starts pat (x ∷ rest) || contains pat rest</pre>
+
+<p class="note">Proofs: <code>proofs/Lib.antt</code> (lemma <code>total-append</code>, lemmas <code>contains-hit</code> and <code>contains-miss</code>, the answers to the generated goals) and <code>proofs/Invariants.antt</code> (one loop invariant per loop: <code>stats-sum</code>, <code>tool_stats</code>, <code>grep-line_has</code>).</p>
+
+<h2>The verdict</h2>
+<p class="lead">A verified build of this crate means: no undefined behaviour, for any input, and checked operations panic instead of corrupting memory. Nothing more.</p>
+
+<div class="two">
+  <div class="card">
+    <h3 class="tag-ok">Proved</h3>
+    <ul>
+      <li><code>stats::sum</code> is total and returns <code>specs.total items</code>, given that the sum fits in <code>u64</code>.</li>
+      <li><code>grep::line_has</code> is total and returns <code>specs.contains pattern line</code>, given a non-empty pattern.</li>
+      <li>The <code>requires</code> of <code>sum</code> is answered at its call site by the loop invariant <code>loop-i</code>.</li>
+      <li>The whole crate: no undefined behaviour; indexing and overflow panic rather than corrupt.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3 class="tag-warn">Not proved</h3>
+    <ul>
+      <li>That the program terminates: <code>main</code> does IO, so it is not total.</li>
+      <li>The JSON parser, the MCP loop, the CLI, <code>mean</code>/<code>min</code>/<code>max</code>/<code>count</code>: tested, not specified.</li>
+      <li>The front end (source to MIR) and the proof checker AnTT itself.</li>
+      <li>The x86-64 / Linux machine model, and the <code>rattle</code> binary you run.</li>
+      <li>Anything about timing, memory use or side channels.</li>
+    </ul>
+  </div>
+</div>
+<p class="note">Full list, with quotes from Rattle's own threat model, in <code>docs/VERIFICACION.md</code>.</p>
+
+<h2>Playground</h2>
+<p class="sim-label">Simulation in the browser — the real binary answers the same for these inputs, see <code>docs/DEMO.md</code> to run it for real.</p>
+<p class="lead">Pick a message or edit the JSON and send it to the simulated server. The replies follow the binary's protocol (including its error paths).</p>
+
+<div class="presets">
+  <button data-msg='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'>initialize</button>
+  <button data-msg='{"jsonrpc":"2.0","id":2,"method":"tools/list"}'>tools/list</button>
+  <button data-msg='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"stats","arguments":{"text":"3 1 4 1 5"}}}'>stats</button>
+  <button data-msg='{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"grep","arguments":{"text":"uno\ndos\nuno dos","pattern":"uno"}}}'>grep</button>
+  <button data-msg='{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"grep","arguments":{"text":"a\nb","pattern":""}}}'>grep (empty pattern)</button>
+  <button data-msg='{"jsonrpc":"2.0","id":6,"method":"ping"}'>ping</button>
+  <button data-msg='{"jsonrpc":"2.0","id":7,"method":"no/existe"}'>unknown method</button>
+  <button data-msg='{"jsonrpc":"2.0","method":"notifications/initialized"}'>notification (no reply)</button>
+  <button id="clear">clear</button>
+</div>
+
+<textarea id="input" spellcheck="false">{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"stats","arguments":{"text":"3 1 4 1 5"}}}</textarea>
+<div class="presets">
+  <button id="send">send</button>
+</div>
+
+<pre id="log"><span class="meta">— nothing sent yet —</span></pre>
+
+<footer>
+  rtools · MIT · built with <a href="https://github.com/anthropics/rattle">Rattle</a> (research preview).
+  Real walkthrough: <code>docs/DEMO.md</code> · limits and holes: <code>docs/VERIFICACION.md</code>.
+</footer>
+
+</div>
+<script>
+(function () {
+  "use strict";
+
+  var U64MAX = 18446744073709551615n;
+
+  var TOOLS = [
+    {
+      name: "stats",
+      description: "Estadísticas (count, sum, min, max, mean) de los enteros de un texto.",
+      inputSchema: {
+        type: "object",
+        properties: { text: { type: "string", description: "Enteros separados por espacios o comas" } },
+        required: ["text"]
+      }
+    },
+    {
+      name: "grep",
+      description: "Devuelve las líneas del texto que contienen un texto literal, numeradas desde 1.",
+      inputSchema: {
+        type: "object",
+        properties: { text: { type: "string" }, pattern: { type: "string" } },
+        required: ["text", "pattern"]
+      }
+    }
+  ];
+
+  function textResult(id, text, isError) {
+    return { jsonrpc: "2.0", id: id, result: { content: [{ type: "text", text: text }], isError: isError } };
+  }
+
+  function stats(text) {
+    var toks = text.split(/[\s,]+/).filter(function (t) { return t.length > 0; });
+    if (toks.length === 0) return { text: "count\t0", err: false };
+    var sum = 0n, min = null, max = null;
+    for (var i = 0; i < toks.length; i++) {
+      if (!/^[0-9]+$/.test(toks[i])) return { text: "no es un entero: " + toks[i], err: true };
+      var n = BigInt(toks[i]);
+      if (n > U64MAX) return { text: "no es un entero: " + toks[i], err: true };
+      sum += n;
+      if (sum > U64MAX) return { text: "no es un entero: suma demasiado grande para u64", err: true };
+      if (min === null || n < min) min = n;
+      if (max === null || n > max) max = n;
+    }
+    var mean = (Number(sum) / toks.length).toFixed(4);
+    return {
+      text: "count\t" + toks.length + "\nsum\t" + sum + "\nmin\t" + min + "\nmax\t" + max + "\nmean\t" + mean,
+      err: false
+    };
+  }
+
+  function grep(text, pattern) {
+    if (pattern === "") return { text: "pattern vacío", err: true };
+    var lines = text.split("\n").map(function (l) { return l.charAt(l.length - 1) === "\r" ? l.slice(0, -1) : l; });
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    var hits = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].indexOf(pattern) !== -1) hits.push((i + 1) + ": " + lines[i]);
+    }
+    if (hits.length === 0) return { text: "sin coincidencias", err: false };
+    var out = hits.slice(0, 200).join("\n") + "\n";
+    if (hits.length > 200) out += "... " + (hits.length - 200) + " coincidencias más";
+    return { text: out, err: false };
+  }
+
+  function toolsCall(id, params) {
+    if (!params) return { jsonrpc: "2.0", id: id, error: { code: -32602, message: "faltan params" } };
+    if (params.name !== "stats" && params.name !== "grep") {
+      return { jsonrpc: "2.0", id: id, error: { code: -32602, message: "herramienta desconocida" } };
+    }
+    if (!params.arguments) return textResult(id, "faltan arguments", true);
+    var args = params.arguments;
+    var text = args.text;
+    if (typeof text !== "string") return textResult(id, "falta text", true);
+    if (params.name === "stats") {
+      var r = stats(text);
+      return textResult(id, r.text, r.err);
+    }
+    if (params.name === "grep") {
+      var pattern = args.pattern;
+      if (typeof pattern !== "string") return textResult(id, "falta pattern", true);
+      var g = grep(text, pattern);
+      return textResult(id, g.text, g.err);
+    }
+  }
+
+  function handle(raw) {
+    var msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch (e) {
+      return '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}';
+    }
+    if (!msg || typeof msg !== "object") return null;
+    if (msg.id === undefined) return null; // notification: no reply
+    var id = msg.id;
+    if (msg.method === "initialize") {
+      return JSON.stringify({
+        jsonrpc: "2.0", id: id,
+        result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "rtools", version: "0.2.0" } }
+      });
+    }
+    if (msg.method === "tools/list") {
+      return JSON.stringify({ jsonrpc: "2.0", id: id, result: { tools: TOOLS } });
+    }
+    if (msg.method === "ping") {
+      return JSON.stringify({ jsonrpc: "2.0", id: id, result: {} });
+    }
+    if (msg.method === "tools/call") {
+      return JSON.stringify(toolsCall(id, msg.params));
+    }
+    return JSON.stringify({ jsonrpc: "2.0", id: id, error: { code: -32601, message: "método desconocido" } });
+  }
+
+  var input = document.getElementById("input");
+  var log = document.getElementById("log");
+  var started = false;
+
+  function append(className, text) {
+    if (!started) { log.innerHTML = ""; started = true; }
+    var span = document.createElement("span");
+    span.className = className;
+    span.textContent = text + "\n";
+    log.appendChild(span);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function send(raw) {
+    var reply = handle(raw);
+    append("req", "→ " + raw);
+    if (reply === null) {
+      append("meta", "← (no reply: notification without id)");
+    } else {
+      append("res", "← " + reply);
+    }
+    append("meta", "");
+  }
+
+  document.getElementById("send").addEventListener("click", function () {
+    send(input.value.trim());
+  });
+
+  var buttons = document.querySelectorAll("button[data-msg]");
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () {
+      var raw = this.getAttribute("data-msg");
+      input.value = raw;
+      send(raw);
+    });
+  }
+
+  document.getElementById("clear").addEventListener("click", function () {
+    log.innerHTML = '<span class="meta">— nothing sent yet —</span>';
+    started = false;
+  });
+})();
+</script>
+</body>
+</html>

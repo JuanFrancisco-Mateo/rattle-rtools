@@ -4,9 +4,10 @@
 // Dialecto Rust: es azúcar de Rattle; se verifica que es seguro (sin UB) y las
 // operaciones comprobadas (overflow, índices) panican en vez de corromper memoria.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 mod stats;
+mod grep;
 
 // ---------- JSON mínimo ----------
 
@@ -396,33 +397,6 @@ fn tool_stats(text: &str) -> Result<String, String> {
     Ok(out)
 }
 
-// Busca `pat` dentro de `line` byte a byte (texto literal).
-fn contains_lit(line: &[u8], pat: &[u8]) -> bool {
-    if pat.len() == 0 {
-        return true;
-    }
-    if line.len() < pat.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i + pat.len() <= line.len() {
-        let mut k = 0;
-        let mut ok = true;
-        while k < pat.len() {
-            if line[i + k] != pat[k] {
-                ok = false;
-                break;
-            }
-            k += 1;
-        }
-        if ok {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 fn tool_grep(text: &str, pattern: &str) -> Result<String, String> {
     let pat = pattern.as_bytes();
     if pat.len() == 0 {
@@ -443,7 +417,7 @@ fn tool_grep(text: &str, pattern: &str) -> Result<String, String> {
                 end -= 1;
             }
             let line = &b[start..end];
-            if contains_lit(line, pat) {
+            if grep::line_has(line, pat) {
                 found += 1;
                 if found <= limit {
                     match String::from_utf8(line.to_vec()) {
@@ -538,7 +512,7 @@ fn handle(line: &str) -> Option<String> {
         let mut res = String::new();
         res.push_str("{\"protocolVersion\":\"");
         res.push_str(&esc(&pv));
-        res.push_str("\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rtools\",\"version\":\"0.1.0\"}}");
+        res.push_str("\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rtools\",\"version\":\"0.2.0\"}}");
         return Some(result_line(&id_text, &res));
     }
     if str_eq(method, "ping") {
@@ -559,34 +533,37 @@ fn handle(line: &str) -> Option<String> {
             },
             None => return Some(error_line(&id_text, -32602, "falta name")),
         };
-        let args = field(params, "arguments");
-        let mut text = "";
-        let mut pattern = "";
-        if let Some(a) = args {
-            if let Some(v) = field(a, "text") {
-                if let Some(s) = as_text(v) {
-                    text = s;
-                }
-            }
-            if let Some(v) = field(a, "pattern") {
-                if let Some(s) = as_text(v) {
-                    pattern = s;
-                }
-            }
+        if !str_eq(name, "stats") && !str_eq(name, "grep") {
+            return Some(error_line(&id_text, -32602, "herramienta desconocida"));
         }
+        let args = match field(params, "arguments") {
+            Some(a) => a,
+            None => return Some(tool_result(&id_text, "faltan arguments", true)),
+        };
+        let text = match field(args, "text") {
+            Some(v) => match as_text(v) {
+                Some(s) => s,
+                None => return Some(tool_result(&id_text, "text no es texto", true)),
+            },
+            None => return Some(tool_result(&id_text, "falta text", true)),
+        };
         if str_eq(name, "stats") {
             return Some(match tool_stats(text) {
                 Ok(t) => tool_result(&id_text, &t, false),
                 Err(bad) => tool_result(&id_text, &format!("no es un entero: {}", bad), true),
             });
         }
-        if str_eq(name, "grep") {
-            return Some(match tool_grep(text, pattern) {
-                Ok(t) => tool_result(&id_text, &t, false),
-                Err(msg) => tool_result(&id_text, &msg, true),
-            });
-        }
-        return Some(error_line(&id_text, -32602, "herramienta desconocida"));
+        let pattern = match field(args, "pattern") {
+            Some(v) => match as_text(v) {
+                Some(s) => s,
+                None => return Some(tool_result(&id_text, "pattern no es texto", true)),
+            },
+            None => return Some(tool_result(&id_text, "falta pattern", true)),
+        };
+        return Some(match tool_grep(text, pattern) {
+            Ok(t) => tool_result(&id_text, &t, false),
+            Err(msg) => tool_result(&id_text, &msg, true),
+        });
     }
     if str_eq(method, "prompts/list") {
         return Some(result_line(&id_text, "{\"prompts\":[]}"));
@@ -600,7 +577,8 @@ fn handle(line: &str) -> Option<String> {
     Some(error_line(&id_text, -32601, "método desconocido"))
 }
 
-fn main() -> std::process::ExitCode {
+// Servidor MCP por stdio (modo por defecto y `rtools serve`).
+fn serve() -> std::process::ExitCode {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     loop {
@@ -639,4 +617,250 @@ fn main() -> std::process::ExitCode {
         }
     }
     std::process::ExitCode::SUCCESS
+}
+
+
+// ---------- CLI de demos y selftest ----------
+
+fn has(hay: &str, needle: &str) -> bool {
+    let h = hay.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() == 0 {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i + n.len() <= h.len() {
+        if bytes_eq(&h[i..i + n.len()], n) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn out_has(r: &Option<String>, needle: &str) -> bool {
+    match r {
+        Some(s) => has(s.as_str(), needle),
+        None => false,
+    }
+}
+
+fn read_stdin() -> String {
+    // shortcut: si la entrada no es UTF-8 válido, read_to_string falla y se queda lo leído.
+    let mut s = String::new();
+    match io::stdin().read_to_string(&mut s) {
+        Ok(_) => s,
+        Err(_) => s,
+    }
+}
+
+// Imprime la salida de la herramienta y añade salto de línea si no lo trae.
+fn emit(t: &str) {
+    print!("{}", t);
+    let b = t.as_bytes();
+    if b.len() == 0 || b[b.len() - 1] != 10 {
+        println!();
+    }
+}
+
+fn arg_or_stdin(next: Option<String>) -> String {
+    match next {
+        Some(a) => {
+            if str_eq(a.as_str(), "-") {
+                read_stdin()
+            } else {
+                a
+            }
+        }
+        None => read_stdin(),
+    }
+}
+
+fn cli(mut args: std::env::Args) -> std::process::ExitCode {
+    let sub = match args.next() {
+        Some(s) => s,
+        None => {
+            eprintln!("error: uso: rtools cli stats [texto|-] | rtools cli grep <pattern> [texto|-]");
+            return std::process::ExitCode::from(1);
+        }
+    };
+    if str_eq(sub.as_str(), "stats") {
+        let text = arg_or_stdin(args.next());
+        return match tool_stats(text.as_str()) {
+            Ok(t) => {
+                emit(t.as_str());
+                std::process::ExitCode::SUCCESS
+            }
+            Err(bad) => {
+                eprintln!("error: no es un entero: {}", bad);
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
+    if str_eq(sub.as_str(), "grep") {
+        let pattern = match args.next() {
+            Some(p) => p,
+            None => {
+                eprintln!("error: falta pattern");
+                return std::process::ExitCode::from(1);
+            }
+        };
+        let text = arg_or_stdin(args.next());
+        return match tool_grep(text.as_str(), pattern.as_str()) {
+            Ok(t) => {
+                emit(t.as_str());
+                std::process::ExitCode::SUCCESS
+            }
+            Err(msg) => {
+                eprintln!("error: {}", msg);
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
+    eprintln!("error: subcomando desconocido: {}", sub);
+    std::process::ExitCode::from(1)
+}
+
+fn selftest() -> std::process::ExitCode {
+    let mut ok: usize = 0;
+    let mut bad: usize = 0;
+
+    // 1. initialize
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}");
+    if out_has(&r, "\"protocolVersion\":\"2025-06-18\"") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: initialize");
+    }
+
+    // 2. tools/list
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+    if out_has(&r, "\"name\":\"stats\"") && out_has(&r, "\"name\":\"grep\"") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: tools/list");
+    }
+
+    // 3. stats
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"stats\",\"arguments\":{\"text\":\"3 1 4 1 5\"}}}");
+    if out_has(&r, "count\\t5")
+        && out_has(&r, "sum\\t14")
+        && out_has(&r, "min\\t1")
+        && out_has(&r, "max\\t5")
+        && out_has(&r, "mean\\t2.8000")
+        && out_has(&r, "\"isError\":false")
+    {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: tools/call stats");
+    }
+
+    // 4. grep con coincidencias
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"text\":\"uno\\ndos\\nuno dos\\n\",\"pattern\":\"uno\"}}}");
+    if out_has(&r, "1: uno\\n3: uno dos") && out_has(&r, "\"isError\":false") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: tools/call grep con coincidencias");
+    }
+
+    // 5. grep sin coincidencias
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"text\":\"uno\\ndos\\n\",\"pattern\":\"zzz\"}}}");
+    if out_has(&r, "sin coincidencias") && out_has(&r, "\"isError\":false") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: tools/call grep sin coincidencias");
+    }
+
+    // 6. grep con patrón vacío
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"grep\",\"arguments\":{\"text\":\"a\",\"pattern\":\"\"}}}");
+    if out_has(&r, "\"isError\":true") && out_has(&r, "pattern vacío") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: tools/call grep patrón vacío");
+    }
+
+    // 7. ping
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}");
+    if out_has(&r, "\"result\":{}") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: ping");
+    }
+
+    // 8. método desconocido
+    let r = handle("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"no/existe\"}");
+    if out_has(&r, "\"code\":-32601") {
+        ok += 1;
+    } else {
+        bad += 1;
+        println!("selftest fallo: método desconocido");
+    }
+
+    // 9. notificación sin id: no responde
+    let r = handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+    match r {
+        None => {
+            ok += 1;
+        }
+        Some(_) => {
+            bad += 1;
+            println!("selftest fallo: notificación sin id devolvió respuesta");
+        }
+    }
+
+    if bad == 0 {
+        println!("selftest {}/{} ok", ok, ok);
+        std::process::ExitCode::SUCCESS
+    } else {
+        println!("selftest {} ok, {} fallos", ok, bad);
+        std::process::ExitCode::from(1)
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    let mut args = std::env::args();
+    args.next();
+    let mode = match args.next() {
+        Some(m) => m,
+        None => return serve(),
+    };
+    let m = mode.as_str();
+    if str_eq(m, "serve") {
+        return serve();
+    }
+    if str_eq(m, "--version") || str_eq(m, "-V") {
+        println!("rtools 0.2.0");
+        return std::process::ExitCode::SUCCESS;
+    }
+    if str_eq(m, "--help") || str_eq(m, "-h") {
+        println!("rtools 0.2.0 — servidor MCP por stdio (stats y grep) y CLI de demos");
+        println!();
+        println!("uso:");
+        println!("  rtools                                  servidor MCP por stdio (igual que `rtools serve`)");
+        println!("  rtools cli stats [texto|-]              count/sum/min/max/mean de enteros (sin texto o '-' lee stdin)");
+        println!("  rtools cli grep <pattern> [texto|-]     líneas que contienen el literal");
+        println!("  rtools --selftest                       batería interna de pruebas");
+        println!("  rtools --version                        versión");
+        println!("  rtools --help                           esta ayuda");
+        return std::process::ExitCode::SUCCESS;
+    }
+    if str_eq(m, "--selftest") {
+        return selftest();
+    }
+    if str_eq(m, "cli") {
+        return cli(args);
+    }
+    eprintln!("error: modo desconocido: {}", m);
+    eprintln!("prueba: rtools --help");
+    std::process::ExitCode::from(2)
 }
